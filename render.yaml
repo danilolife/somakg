@@ -2,5 +2,5 @@ services:
   - type: web
     name: soma-kg-nfe
     runtime: static
-    buildCommand: echo pronto
-staticPublishPath: .
+    buildCommand: mkdir -p public && cp index.html public/index.html
+    staticPublishPath: ./public
