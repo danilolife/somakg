@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: soma-kg-nfe
+    runtime: static
+    buildCommand: echo pronto
+    staticPublishPath: ./public
