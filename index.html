@@ -3,10 +3,10 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6f6;color:#183436;font:15px system-ui}main{max-width:1050px;margin:auto;padding:32px 5%}header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:38px}strong{font-size:22px;letter-spacing:-1px}strong span{color:#00856c}small,p{color:#557073}h1{font-size:clamp(26px,5vw,36px);letter-spacing:-1.3px;margin:0}p{margin:7px 0 22px}section,article{border-radius:18px;padding:24px;background:white;border:1px solid #dce6e5}section{background:#103f40;color:white;margin-bottom:16px}output{display:block;font-size:clamp(32px,6vw,50px);font-weight:650;letter-spacing:-1px;overflow-wrap:anywhere}select,button{font:inherit;font-weight:600;border:none;padding:12px 16px;border-radius:10px;cursor:pointer;color:#134441;background:#e4f3ef}select{max-width:100%}#pick{background:#007862;color:white}#drop{text-align:center;padding:26px;border:2px dashed #97bbb2;border-radius:15px;background:#f9fffd}#drop small{display:block;margin-top:10px}nav{margin:26px 0 14px}button:disabled{opacity:.48;cursor:default}article{overflow:auto;padding:0}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left;font-size:14px}td,th{padding:15px;border-bottom:1px solid #edf1f1}th{background:#eaf1f0}td button{padding:5px 10px}#empty{text-align:center;padding:26px}#info{color:#914714;white-space:pre-line;overflow-wrap:anywhere}#rule{color:#c2e7df;display:block;margin-top:12px}footer{margin:18px 0;color:#557073;font-size:13px}
 #rows{display:grid;gap:14px}article{border:none;background:transparent}.note{padding:20px;background:white;border:1px solid #dce6e5;border-radius:16px}.note p{margin:8px 0 16px;font-size:13px}.note button{padding:8px 12px;font-size:13px}.field{display:grid;grid-template-columns:145px 1fr 88px;align-items:center;gap:8px;border-top:1px solid #e4ecea;padding:10px 0}.field span{font:15px/1.6 monospace;overflow-wrap:anywhere;user-select:all}.field small{font-weight:600}.note strong{font-size:19px;letter-spacing:0}.remove{background:#f5f5f5;color:#7c4545}@media(max-width:760px){.field{grid-template-columns:1fr auto}.field span{grid-column:1/-1;grid-row:2}.note{padding:14px}}
-</style>
+output{font-size:clamp(22px,4vw,34px);letter-spacing:0;margin-top:8px}.note .line strong{line-height:1.55}</style>
 <main><header><strong>Soma<span>Kg</span></strong><small>NF-e   /   Processamento local</small></header>
-<h1>Conferência de peso</h1><p>Adicione XMLs ou DANFEs em PDF com texto para somar os quilos deste lote.</p>
-<section><div class="line"><div>Total do lote<output id="total">0,000 kg</output></div><select id="mode" aria-label="Como somar"><option>Quantidade dos produtos</option><option>Peso líquido</option><option>Peso bruto</option></select></div><small id="rule"></small></section>
+<h1>Peso e volumes</h1><p>Adicione XMLs ou DANFEs em PDF com texto para conferir o lote por unidade.</p>
+<section><div class="line"><div>Totais do lote<output id="total">0,000 kg</output></div></div><small id="rule">Se volumes, peso líquido e peso bruto estiverem em branco, usamos as quantidades dos produtos. Cada unidade tem seu próprio total.</small></section>
 <div id="drop"><input hidden type="file" multiple accept=".xml,.pdf" id="files"><button id="pick">＋ Adicionar PDF ou XML</button><small>Arraste os arquivos aqui • PDF com uma nota por página. Confira os itens reconhecidos.</small></div>
 <div id="info" role="status"></div><nav><b id="count"></b><div><button id="clear">Limpar</button> <button id="csv">Baixar CSV ↓</button></div></nav>
 <article><div id="rows"></div><div id="empty">Nenhuma nota adicionada</div></article>
@@ -127,29 +127,55 @@ function parse(xml){
  const n=ns[0],key=n.getAttribute('Id')||''
  if(!/^NFe\d{44}$/.test(key))throw Error('Chave ausente ou inválida')
  const products=all(n,'det').filter(d=>val(d,'indTot')!=='0')
- const items=sum(products.map(d=>{
- for(const type of ['Com','Trib']){
- const u=val(d,'u'+type).toUpperCase().replace(/\.$/,'')
- if(Object.hasOwn(units,u))return weight(val(d,'q'+type),units[u])
- }return null
- }))
  const volumes=all(n,'vol')
+ const official=volumes.map(v=>['qVol','pesoL','pesoB'].map(k=>val(v,k)))
+ const metrics=official.some(row=>row.some(Boolean))?transport(official):items(products.map(d=>[val(d,'uCom'),val(d,'qCom'),val(d,'uTrib'),val(d,'qTrib')]))
  const dest=all(n,'dest')[0]
- return {key,destination:dest?cnpj(val(dest,'CNPJ')):'',data:[val(n,'nNF'),val(all(n,'emit')[0]||n,'xNome'),(val(n,'dhEmi')||val(n,'dEmi')).slice(0,10).split('-').reverse().join('/')],values:[items,...['pesoL','pesoB'].map(k=>sum(volumes.map(v=>weight(val(v,k),scale))))]}
+ return {key,destination:dest?cnpj(val(dest,'CNPJ')):'',data:[val(n,'nNF'),val(all(n,'emit')[0]||n,'xNome'),(val(n,'dhEmi')||val(n,'dEmi')).slice(0,10).split('-').reverse().join('/')],metrics}
 }
+const labels=['kg','CX','volumes','kg líquidos','kg brutos']
+function metric(source){
+ const a=Array(5).fill(null)
+ return {a,source,warn:0,add(i,v){if(v===null)this.warn++;else a[i]=(a[i]??0n)+v}}
+}
+function transport(rows){
+ const result=metric('Transporte')
+ for(let i=0;i<3;i++)if(rows.some(row=>row[i]))for(const row of rows)result.add(i+2,weight(row[i],scale))
+ return result
+}
+function items(rows){
+ const result=metric('Produtos')
+ for(const row of rows){
+ let found=false
+ for(let i=0;i<row.length;i+=2){
+ const u=row[i].trim().toUpperCase().replace(/\.$/,'')
+ const box=['CX','CXS','CAIXA','CAIXAS'].includes(u)
+ if(!box&&!Object.hasOwn(units,u))continue
+ result.add(box?1:0,weight(row[i+1],box?scale:units[u]))
+ found=true;break
+ }
+ if(!found)result.warn++
+ }
+ if(!rows.length)result.warn++
+ return result
+}
+function num(v){return v===null?'':fmt(v).replace(/,000$/,'')}
+function display(a){return a.map((v,i)=>v===null?'':num(v)+' '+labels[i]).filter(Boolean).join('  •  ')||'Sem quantidade'}
 let report=[]
 function draw(){
- const m=$('mode').selectedIndex
- $('rule').textContent=['Soma kg, g e t dos itens que compõem o total. Usa a unidade tributável se a comercial não for de peso.','Soma o peso líquido dos volumes (pesoL).','Soma o peso bruto dos volumes (pesoB).'][m]
- let total=0n,alerts=0
+ const totals=Array(5).fill(null)
+ let alerts=0
  report=[];$('rows').replaceChildren()
- for(const {key,data,values,destination='',pdf} of notes.values()){
- const [v,status]=values[m];total+=v??0n;if(status!=='OK'&&!status.startsWith('PDF'))alerts++
- const line=[...data,fmt(v),status],card=document.createElement('div')
+ for(const {key,data,metrics,destination='',pdf} of notes.values()){
+ const {a,source,warn}=metrics
+ a.forEach((v,i)=>{if(v!==null)totals[i]=(totals[i]??0n)+v})
+ if(warn)alerts++
+ const status=source+(warn?' • Confira dados ausentes ou unidades não reconhecidas':'')
+ const line=[...data,...a.map(num),status],card=document.createElement('div')
  card.className='note'
  const header=document.createElement('div'),title=document.createElement('b'),amount=document.createElement('strong'),sub=document.createElement('p')
  header.className='line';title.textContent='NF-e '+data[0]+' · '+(pdf?'PDF':'XML')
- amount.textContent=fmt(v)+' kg'
+ amount.textContent=display(a)
  sub.textContent=[data[1],data[2],status].filter(t=>t&&t!=='—').join(' • ')
  const b=document.createElement('button');b.textContent='Remover';b.className='remove'
  header.append(title,amount,b);card.append(header,sub)
@@ -159,10 +185,10 @@ function draw(){
  report.push([...line,key.slice(3),destination])
  b.onclick=()=>{notes.delete(key);draw()}
  }
- $('total').textContent=fmt(total)+' kg'
+ $('total').textContent=notes.size?display(totals):'—'
  $('count').textContent=notes.size+' nota(s)'+(alerts?' • Total incompleto, confira '+alerts+' nota(s)':'')
  $('empty').hidden=!!notes.size;$('clear').disabled=$('csv').disabled=!notes.size
- report.push(['Total',$('mode').value,'',fmt(total),alerts?'Incompleto':'OK','',''])
+ report.push(['Total','','',...totals.map(num),alerts?'Incompleto':'OK','',''])
 }
 let busy=false
 async function readPDF(file){
@@ -176,13 +202,15 @@ async function readPDF(file){
  const k=keys[0]
  const list=Array.from(s.matchAll(/\b\d{8} +[\d/]{2,5} +\d{4} +([A-Z.]{1,6}) +([\d.]+,\d{1,4})\b/gi),m=>{
  const u=m[1].toUpperCase().replace(/\.$/,'')
- return Object.hasOwn(units,u)?weight(m[2].replaceAll('.','').replace(',','.'),units[u]):null
+ return [u,m[2].replaceAll('.','').replace(',','.')]
  })
  if(!list.length)throw Error('Página '+i+' sem itens reconhecidos. Use o XML.')
  if(pages.has(k))throw Error('Chave em várias páginas. Confira pelo XML.')
- const v=sum(list)
- if(v[1]==='OK')v[1]='PDF • conferir '+list.length+' item(ns)'
- pages.set(k,{key:'NFe'+k,pdf:true,destination:pdfDest(s),data:[String(Number(k.slice(25,34))),'CNPJ '+k.slice(6,20),'—'],values:[v,[null,'Use XML'],[null,'Use XML']]})
+ const block=s.match(/QUANTIDADE ESP[ÉE]CIE .*?PESO BRUTO PESO L[ÍI]QUIDO (.*?)DADOS DOS PRODUTOS/i)
+ if(!block||block[1].trim())throw Error('Página '+i+': use o XML para conferir o transporte.')
+ const metrics=items(list)
+ metrics.source='PDF • conferir '+list.length+' item(ns)'
+ pages.set(k,{key:'NFe'+k,pdf:true,destination:pdfDest(s),data:[String(Number(k.slice(25,34))),'CNPJ '+k.slice(6,20),'—'],metrics})
  }
  return [...pages.values()]
  }finally{await doc.destroy()}
@@ -208,10 +236,10 @@ $('pick').onclick=()=>$('files').click()
 $('files').onchange=e=>{add([...e.target.files]);e.target.value=''}
 window.ondragover=e=>e.preventDefault()
 window.ondrop=e=>{e.preventDefault();add([...e.dataTransfer.files])}
-$('mode').onchange=draw
+
 $('clear').onclick=()=>{if(!busy&&confirm('Apagar todas as notas deste lote?')){notes.clear();$('info').textContent='';draw()}}
 $('csv').onclick=()=>{
- const content=[['NF-e','Emitente','Emissão','kg','Conferência','Chave','CNPJ de destino'],...report].map(row=>row.map(s=>'"'+(/^\s*[=+@-]/.test(s)||/^(?:\d{44}|\d{14})$/.test(s)?"'":'')+s.replaceAll('"','""')+'"').join(';')).join('\r\n')
+ const content=[['NF-e','Emitente','Emissão','Produtos (kg)','Produtos (CX)','Volumes','Líquido (kg)','Bruto (kg)','Conferência','Chave','CNPJ de destino'],...report].map(row=>row.map(s=>'"'+(/^\s*[=+@-]/.test(s)||/^(?:\d{44}|\d{14})$/.test(s)?"'":'')+s.replaceAll('"','""')+'"').join(';')).join('\r\n')
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+content],{type:'text/csv;charset=utf-8'}));a.download='soma-kg.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
 }
 draw()
