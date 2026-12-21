@@ -3,4 +3,4 @@ services:
     name: soma-kg-nfe
     runtime: static
     buildCommand: echo pronto
-    staticPublishPath: ./public
+staticPublishPath: .
